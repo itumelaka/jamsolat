@@ -705,7 +705,7 @@ export default function WaktuSolat() {
       fetchWeather(daerahData.lat, daerahData.lng);
       firedRef.current = {};
     }
-  }, [negeri, daerah, fetchPrayerData, fetchWeather]);
+  }, [negeri, daerah, now.toDateString(), fetchPrayerData, fetchWeather]);
 
   // Refresh cuaca setiap 10 minit
   useEffect(() => {
