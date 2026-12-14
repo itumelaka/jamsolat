@@ -253,6 +253,10 @@ const PRAYERS = [
   { key:"isha",    label:"Isyak",   icon:"🌙", arabik:"العشاء" },
 ];
 
+const IQAMAH_MINIT = 10; // minit selepas azan sebelum iqamah
+const BULAN_HIJRI = ["Muharam","Safar","Rabiulawal","Rabiulakhir","Jamadilawal","Jamadilakhir","Rejab","Syaaban","Ramadan","Syawal","Zulkaedah","Zulhijah"];
+const fmtHijri = h => { if(!h) return null; const [y,m,d]=h.split("-").map(Number); return `${d} ${BULAN_HIJRI[m-1]} ${y}H`; };
+
 const HADITH = [
   // ── AYAT AL-QURAN ──────────────────────────────────────────────────────────
   { arab:"إِنَّ الصَّلاَةَ كَانَتْ عَلَى الْمُؤْمِنِينَ كِتَاباً مَّوْقُوتاً", ms:"Sesungguhnya solat itu adalah kewajipan yang telah ditentukan waktunya ke atas orang-orang yang beriman.", ref:"Al-Quran, An-Nisa' 4:103" },
@@ -583,6 +587,8 @@ export default function WaktuSolat() {
   const [hadithFade, setHadithFade] = useState(true);
   const [liveData, setLiveData] = useState(null);
   const [apiStatus, setApiStatus] = useState("loading"); // loading | ok | error
+  const [pengumuman, setPengumuman] = useState([]);
+  const loadDayRef = useRef(new Date().toDateString());
   const audioRef = useRef(null);
   const firedRef = useRef({});
 
@@ -684,6 +690,8 @@ export default function WaktuSolat() {
             asr:     todayData.asr?.slice(0,5),
             maghrib: todayData.maghrib?.slice(0,5),
             isha:    todayData.isha?.slice(0,5),
+            imsak:   todayData.imsak?.slice(0,5),
+            hijri:   todayData.hijri || null,
           });
           setApiStatus("ok");
           return;
@@ -707,6 +715,24 @@ export default function WaktuSolat() {
     }
   }, [negeri, daerah, now.toDateString(), fetchPrayerData, fetchWeather]);
 
+  // Auto-reload sekali sehari (lepas 00:05) — ambil versi baru & reset memori TV
+  useEffect(() => {
+    if (now.toDateString() !== loadDayRef.current && (now.getHours() > 0 || now.getMinutes() >= 5)) {
+      window.location.reload();
+    }
+  }, [now]);
+
+  // Pengumuman surau — edit fail public/pengumuman.json kat GitHub
+  useEffect(() => {
+    const load = () => fetch(`/pengumuman.json?t=${Date.now()}`, { cache:"no-store" })
+      .then(r => r.ok ? r.json() : [])
+      .then(j => setPengumuman(Array.isArray(j) ? j.filter(x => typeof x === "string" && x.trim()) : []))
+      .catch(() => {});
+    load();
+    const t = setInterval(load, 10 * 60 * 1000);
+    return () => clearInterval(t);
+  }, []);
+
   // Refresh cuaca setiap 10 minit
   useEffect(() => {
     const daerahList = DAERAH_DB[negeri] || [];
@@ -724,8 +750,14 @@ export default function WaktuSolat() {
   const hardcodeData = PRAYER_DB[zon] || PRAYER_DB["WLY01"];
   const data = liveData || hardcodeData;
 
-  const prayerList = PRAYERS.map(p=>({ ...p, time:data[p.key]||null, sec:data[p.key]?toSec(data[p.key]):null }));
+  const isJumaat = now.getDay() === 5;
+  const prayerList = PRAYERS.map(p=>({ ...p, label:(isJumaat&&p.key==="dhuhr")?"Jumaat":p.label, time:data[p.key]||null, sec:data[p.key]?toSec(data[p.key]):null }));
   const ns = nowSec();
+  const hijriStr = fmtHijri(data.hijri);
+
+  // Iqamah: 0..IQAMAH_MINIT minit selepas azan (kecuali Jumaat — ada khutbah)
+  const iqamahFor = prayerList.find(p => p.sec && !(isJumaat && p.key==="dhuhr") && ns >= p.sec+3 && ns < p.sec + IQAMAH_MINIT*60 + 60);
+  const iqamahLeft = iqamahFor ? iqamahFor.sec + IQAMAH_MINIT*60 - ns : null;
 
   let currentIdx=-1;
   for(let i=prayerList.length-1;i>=0;i--){ if(prayerList[i].sec<=ns){currentIdx=i;break;} }
@@ -793,6 +825,7 @@ export default function WaktuSolat() {
             Jam Solat Surau · Institut Teknologi Unggas
           </div>
           <div style={{ fontSize:14, color:T.textMid, marginTop:4 }}>{dateStr}</div>
+          {hijriStr && <div style={{ fontSize:14, color:G, marginTop:2, fontWeight:600 }}>🌙 {hijriStr}</div>}
           <div style={{ fontSize:11, marginTop:3 }}>
             {apiStatus==="loading" && <span style={{ color:T.warn }}>⏳ Memuatkan data waktu solat...</span>}
             {apiStatus==="ok"      && <span style={{ color:G }}>✅ Data live dari JAKIM</span>}
@@ -865,6 +898,15 @@ export default function WaktuSolat() {
         </div>
       </div>
 
+      {/* ── IMSAK & SYURUK ── */}
+      {(data.imsak || data.syuruk) && (
+        <div style={{ display:"flex", justifyContent:"center", gap:28, padding:"12px 24px 0", fontSize:15, color:T.textMid }}>
+          {data.imsak && <span>🌌 Imsak <b style={{ color:T.text, fontFamily:"'Courier New',monospace" }}>{data.imsak}</b></span>}
+          {data.syuruk && <span>🌄 Syuruk <b style={{ color:T.text, fontFamily:"'Courier New',monospace" }}>{data.syuruk}</b></span>}
+          {isJumaat && <span style={{ color:G, fontWeight:700 }}>🕌 Hari Jumaat</span>}
+        </div>
+      )}
+
       {/* ── 5 WAKTU SOLAT ── */}
       <div style={{ display:"grid", gridTemplateColumns:"repeat(5,1fr)", gap:12, padding:"16px 24px" }}>
         {prayerList.map(p=>{
@@ -921,6 +963,40 @@ export default function WaktuSolat() {
         </div>
         {!audioReady && <div style={{ marginTop:8, fontSize:11, color:T.warn, background:T.warnBg, padding:"6px 10px", borderRadius:6, border:`1px solid ${T.warn}` }}>👆 Ketik skrin untuk aktifkan audio</div>}
       </div>
+
+      {/* ── PENGUMUMAN ── */}
+      {pengumuman.length > 0 && (
+        <div style={{ margin:"0 24px 16px", background:G, borderRadius:10, overflow:"hidden", display:"flex", alignItems:"center" }}>
+          <style>{`@keyframes jsTicker{from{transform:translateX(0)}to{transform:translateX(-50%)}}`}</style>
+          <div style={{ padding:"10px 16px", background:"rgba(0,0,0,0.2)", color:"#fff", fontWeight:700, fontSize:14, whiteSpace:"nowrap", zIndex:1 }}>📢 PENGUMUMAN</div>
+          <div style={{ overflow:"hidden", flex:1 }}>
+            <div style={{ display:"inline-block", whiteSpace:"nowrap", animation:`jsTicker ${Math.max(20, pengumuman.join("").length*0.35)}s linear infinite`, color:"#fff", fontSize:18, padding:"10px 0" }}>
+              {[0,1].map(k => <span key={k}>{pengumuman.map((t,i) => <span key={i} style={{ paddingRight:80 }}>◆ {t}</span>)}</span>)}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── IQAMAH OVERLAY ── */}
+      {iqamahFor && (
+        <div style={{ position:"fixed", inset:0, zIndex:99999, background:isDark?"rgba(13,17,23,0.96)":"rgba(248,247,244,0.97)", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", textAlign:"center" }}>
+          <div style={{ fontSize:28, color:T.textMid, letterSpacing:4, textTransform:"uppercase" }}>{iqamahFor.icon} Solat {iqamahFor.label}</div>
+          {iqamahLeft > 0 ? (
+            <>
+              <div style={{ fontSize:40, color:G, fontWeight:700, marginTop:20 }}>IQAMAH DALAM</div>
+              <div style={{ fontSize:180, fontWeight:700, fontFamily:"'Courier New',monospace", color:iqamahLeft<=60?T.warn:G, lineHeight:1.1 }}>
+                {pad(Math.floor(iqamahLeft/60))}:{pad(iqamahLeft%60)}
+              </div>
+              <div style={{ fontSize:22, color:T.textMid, marginTop:16 }}>Sila bersedia · Matikan telefon bimbit</div>
+            </>
+          ) : (
+            <>
+              <div style={{ fontSize:90, color:G, fontWeight:800, marginTop:20 }}>LURUSKAN SAF</div>
+              <div style={{ fontSize:36, color:T.textMid, marginTop:10 }}>Rapatkan saf · Isi ruang kosong</div>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Footer */}
       <div style={{ borderTop:`1px solid ${T.border}`, background:T.bgCard, padding:"10px 24px", display:"flex", justifyContent:"space-between", alignItems:"center", transition:"background 1s ease" }}>
